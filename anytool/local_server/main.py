@@ -244,6 +244,31 @@ def execute_command():
             'message': str(e)
         }), 500
 
+
+def _parse_verification_command(command: str | list[str]) -> list[str]:
+    """Parse one check without silently treating a pipeline as a single program."""
+    if isinstance(command, str):
+        operators = ';&|<>\r\n'
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=operators)
+        lexer.commenters = ''
+        lexer.whitespace = ' \t'
+        lexer.whitespace_split = True
+        if platform_name == 'Windows':
+            lexer.escape = ''  # Keep backslashes in paths.
+        command = list(lexer)
+        if any(arg and not arg.strip(operators) for arg in command):
+            raise ValueError('Expected one command. Use an argument array for literal operators.')
+
+    if (
+        not isinstance(command, list)
+        or not command
+        or not all(isinstance(arg, str) and '\0' not in arg for arg in command)
+        or not command[0].strip()
+    ):
+        raise ValueError('Expected a program name and optional string arguments.')
+    return command
+
+
 @app.route('/execute_with_verification', methods=['POST'])
 @app.route('/setup/execute_with_verification', methods=['POST'])
 def execute_command_with_verification():
@@ -254,6 +279,16 @@ def execute_command_with_verification():
     verification = data.get('verification', {})
     max_wait_time = data.get('max_wait_time', 10) # Maximum wait time in seconds
     check_interval = data.get('check_interval', 1) # Check interval in seconds
+
+    # Validate once, before the main command can have any side effects.
+    if verification is not None and not isinstance(verification, dict):
+        return jsonify(status='error', message='verification must be an object'), 400
+    verify_cmd = None
+    if verification and 'command_success' in verification:
+        try:
+            verify_cmd = _parse_verification_command(verification['command_success'])
+        except ValueError as exc:
+            return jsonify(status='error', message=f'Invalid verification.command_success: {exc}'), 400
     
     if isinstance(command, str) and not shell:
         command = shlex.split(command)
@@ -322,11 +357,10 @@ def execute_command_with_verification():
                     verification_passed = False
             
             # Check command execution if specified
-            if 'command_success' in verification:
-                verify_cmd = verification['command_success']
+            if verify_cmd is not None:
                 try:
                     verify_result = subprocess.run(
-                        shlex.split(verify_cmd),
+                        verify_cmd,
                         shell=False,
                         capture_output=True,
                         text=True,
@@ -334,7 +368,7 @@ def execute_command_with_verification():
                     )
                     if verify_result.returncode != 0:
                         verification_passed = False
-                except:
+                except (OSError, subprocess.TimeoutExpired):
                     verification_passed = False
             
             if verification_passed:
