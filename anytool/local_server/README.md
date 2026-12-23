@@ -20,9 +20,9 @@ The AnyTool Local Server is a **lightweight, cross-platform** Flask service that
 |------|--------|-----------|
 | `/` | GET | Liveness probe |
 | `/platform` | GET | Return host OS metadata |
-| `/execute` | POST | Execute a PyAutoGUI script fragment |
-| `/execute_with_verification` | POST | Execute fragment and verify via template matching |
-| `/run_python` | POST | Run arbitrary Python within a sandbox |
+| `/execute` | POST | Run a command on the host |
+| `/execute_with_verification` | POST | Run a command and check for a window or a successful verification command |
+| `/run_python` | POST | Run Python on the host |
 | `/run_bash_script` | POST | Run shell script (optional conda activation) |
 | `/screenshot` | GET | Return PNG screenshot (full or ROI) |
 | `/cursor_position` | GET | Current mouse coordinates |
@@ -30,6 +30,29 @@ The AnyTool Local Server is a **lightweight, cross-platform** Flask service that
 | `/list_directory` | POST | List directory contents |
 
 *see* `main.py` *for ~20 additional endpoints.*
+
+### Command verification
+
+Both `/execute_with_verification` and `/setup/execute_with_verification` accept
+`verification.command_success`. The server retries the check until it exits with
+code zero or the wait time expires. This example creates a file on Linux or
+macOS and checks that it exists.
+
+```json
+{
+  "command": ["touch", "report final.pdf"],
+  "verification": {"command_success": ["test", "-f", "report final.pdf"]}
+}
+```
+
+Use an argument array for literal values, including paths and shell operators.
+A string such as `test -f "report final.pdf"` also works. The top-level `shell`
+flag only applies to the main command. The server runs the check directly with
+`shell=False`. Empty checks, malformed quotes, pipelines, command chains and
+redirections in command strings return HTTP 400 before the main command runs.
+
+Only allow trusted clients to reach this server. They can choose which programs
+to run with the server's permissions.
 
 ## 4. Setup & Launch
 
